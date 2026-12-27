@@ -1,0 +1,69 @@
+version: '3.47'
+silent: true
+
+vars:
+  MARLIN_TAG: '2.1.3'
+  MARLIN_DIR: '{{.ROOT_DIR}}/build/Marlin'
+
+env:
+  PLATFORMIO_WORKSPACE_DIR: '{{.ROOT_DIR}}/build'
+  PLATFORMIO_BUILD_DIR: '{{.ROOT_DIR}}/build/pio'
+  PLATFORMIO_LIBDEPS_DIR: '{{.ROOT_DIR}}/build/libdeps'
+  PLATFORMIO_BUILD_FLAGS: '-flto=auto'
+
+tasks:
+  checkout:
+    internal: true
+    cmds:
+      - cmd: git clone --depth 1 --branch {{.MARLIN_TAG | q}} https://github.com/MarlinFirmware/Marlin.git {{.MARLIN_DIR | q}}
+        if: test ! -e {{.MARLIN_DIR | q}}
+      - cmd: echo "Fetch and check out tag" {{.MARLIN_TAG | q}} "in" {{.MARLIN_DIR | q}} "before building." >&2; exit 1
+        if: '! git --git-dir={{.MARLIN_DIR | q}}/.git tag --points-at HEAD | grep -Fxq -- {{.MARLIN_TAG | q}}'
+
+  configure:
+    desc: Prepare the selected Marlin release and render the KP3S Pro headers
+    deps: [checkout]
+    vars:
+      STAGE: 'build/.config-{{uuid}}'
+      HEADERS: '{{.STAGE}}/Marlin'
+      TARGET: '{{.MARLIN_DIR}}/Marlin'
+      RENDERER: '{{.MARLIN_DIR}}/buildroot/share/PlatformIO/scripts/configuration.py'
+    cmds:
+      - mkdir -p {{.HEADERS}}
+      - defer: rm -rf {{.STAGE}}
+      - cp config/Configuration.h config/Configuration_adv.h {{.HEADERS}}/
+      - uv run --directory {{.STAGE}} --no-project --python 3.11 python {{.RENDERER | q}} {{.ROOT_DIR | q}}/config/kp3s-pro.ini
+      # Ignore generated timestamps so unchanged headers don't trigger a rebuild.
+      - sed -E -i.bak 's@(// Added by config\.ini) [0-9-]+ [0-9:]+$@\1@' {{.HEADERS}}/*.h
+      - cmd: echo "config/kp3s-pro.ini left both headers unchanged. Check ini_use_config." >&2; exit 1
+        if: >-
+          cmp -s config/Configuration.h {{.HEADERS}}/Configuration.h &&
+          cmp -s config/Configuration_adv.h {{.HEADERS}}/Configuration_adv.h
+      - for: [Configuration.h, Configuration_adv.h]
+        cmd: mv {{.HEADERS}}/{{.ITEM}} {{.TARGET | q}}/
+        if: '! cmp -s {{.HEADERS}}/{{.ITEM}} {{.TARGET | q}}/{{.ITEM}}'
+
+  build:
+    desc: Build and package the KP3S Pro firmware
+    deps: [configure]
+    vars:
+      # The GD32F303 uses Marlin's STM32 compatibility target.
+      BOARD: mks_robin_nano_v1v2
+      PIO_IMAGE: 'build/pio/{{.BOARD}}/Robin_nano35.bin'
+    cmds:
+      - rm -f {{.PIO_IMAGE}}
+      - uv tool run --python 3.11 --from platformio==6.2.0 pio run --project-dir {{.MARLIN_DIR | q}} -e {{.BOARD}}
+      - cmd: echo "Missing or empty firmware image at {{.PIO_IMAGE}}" >&2; exit 1
+        if: test ! -s {{.PIO_IMAGE}}
+      - mv {{.PIO_IMAGE}} build/Robin_nano.bin
+      - echo build/Robin_nano.bin
+
+  clean:
+    desc: Remove compiled files, project dependencies and firmware but keep the Marlin checkout
+    cmds:
+      - rm -rf build/pio build/libdeps
+      - rm -f build/Robin_nano.bin
+
+  distclean:
+    desc: Delete all of build/, including the Marlin checkout and any local changes there
+    cmd: rm -rf build
