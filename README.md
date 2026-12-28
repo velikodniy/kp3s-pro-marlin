@@ -9,6 +9,10 @@ The first build needs internet access to download Marlin and the toolchain.
 
 Run `task build` from the repository root. A successful build writes `build/Robin_nano.bin`. Run `task --list` for other commands.
 
+## Releases
+
+Use `YYYY-MM-DD` for release tags. Push one tag at a time. GitHub Actions publishes `Robin_nano.bin` on the [Releases page](https://github.com/velikodniy/kp3s-pro-marlin/releases).
+
 ## Install
 
 Updating the firmware can reset printer settings and erase the bed mesh.
