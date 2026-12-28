@@ -1,0 +1,46 @@
+name: Publish firmware
+
+on:
+  push:
+    tags: ['**']
+
+jobs:
+  build:
+    if: github.event.created
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: go-task/setup-task@v2
+        with:
+          version: '3.55.0'
+      - uses: astral-sh/setup-uv@v10.4.2 # Upstream has no v10 tag.
+        with:
+          version: '0.13.12'
+      - name: Build firmware
+        run: task build
+      - uses: actions/upload-artifact@v7
+        with:
+          path: build/Robin_nano.bin
+          archive: false
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Robin_nano.bin
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          test -s Robin_nano.bin
+          gh release create --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$GITHUB_REF_NAME" --generate-notes -- "$GITHUB_REF_NAME" Robin_nano.bin
